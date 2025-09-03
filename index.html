@@ -32,12 +32,12 @@
         .accent-ring:focus-within {
              box-shadow: 0 0 0 2px #1f2937, 0 0 0 4px var(--accent-color);
         }
-        .transaction-item:hover .delete-btn {
+        .transaction-item:hover .action-btn {
             opacity: 1;
             transform: translateX(0);
         }
-        .delete-btn {
-            opacity: 0;
+        .action-btn {
+            opacity: 0.4; /* Start slightly visible */
             transform: translateX(5px);
             transition: opacity 0.2s ease-in-out, transform 0.2s ease-in-out;
         }
@@ -73,9 +73,9 @@
                  <p class="text-slate-400 mt-2">A simple, public tracker for managing finances.</p>
             </header>
 
-            <!-- Add Transaction Form -->
+            <!-- Add/Edit Transaction Form -->
             <section id="add-transaction">
-                <h2 class="text-xl font-semibold mb-4 text-white">Add New Transaction</h2>
+                <h2 id="form-title" class="text-xl font-semibold mb-4 text-white">Add New Transaction</h2>
                 <form id="transaction-form" class="card p-6 grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                     <div class="md:col-span-2">
                         <label for="description" class="block text-sm font-medium text-slate-400 mb-1">Description</label>
@@ -101,10 +101,14 @@
                             </select>
                         </div>
                     </div>
-                    <button type="submit" class="md:col-span-2 accent-bg text-slate-900 font-bold py-3 px-6 rounded-lg hover:bg-opacity-90 transition duration-300 w-full flex items-center justify-center mt-4">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor"><path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z" /></svg>
-                        Add Transaction
-                    </button>
+                    <div class="md:col-span-2 mt-4 flex flex-col sm:flex-row gap-2">
+                         <button type="submit" id="submit-btn" class="flex-grow accent-bg text-slate-900 font-bold py-3 px-6 rounded-lg hover:bg-opacity-90 transition duration-300 w-full flex items-center justify-center">
+                            <!-- SVG and text will be set by JS -->
+                        </button>
+                        <button type="button" id="cancel-edit-btn" class="hidden flex-grow bg-slate-600 hover:bg-slate-500 text-white font-bold py-3 px-6 rounded-lg transition duration-300 w-full">
+                            Cancel
+                        </button>
+                    </div>
                 </form>
             </section>
             
@@ -164,6 +168,9 @@
         const amountInput = document.getElementById('amount');
         const typeSelect = document.getElementById('type');
         const categorySelect = document.getElementById('category');
+        const formTitle = document.getElementById('form-title');
+        const submitBtn = document.getElementById('submit-btn');
+        const cancelEditBtn = document.getElementById('cancel-edit-btn');
 
         const totalIncomeEl = document.getElementById('total-income');
         const totalExpensesEl = document.getElementById('total-expenses');
@@ -174,6 +181,7 @@
 
         // === STATE ===
         let transactions = [];
+        let editingTransactionId = null; // NEW: To track which transaction is being edited
 
         // === HELPER FUNCTIONS ===
         const showLoader = () => loader.style.display = 'flex';
@@ -204,7 +212,7 @@
             hideLoader();
         };
 
-        const addTransaction = async (event) => {
+        const handleFormSubmit = async (event) => {
             event.preventDefault();
             const description = descriptionInput.value.trim();
             const amount = parseFloat(amountInput.value);
@@ -218,16 +226,27 @@
 
             showLoader();
             
-            const { error } = await _supabase
-                .from('transactions')
-                .insert([{ description, amount, type, category }]);
+            let error;
+            if (editingTransactionId) {
+                // --- UPDATE logic ---
+                const { error: updateError } = await _supabase
+                    .from('transactions')
+                    .update({ description, amount, type, category })
+                    .eq('id', editingTransactionId);
+                error = updateError;
+            } else {
+                // --- ADD (insert) logic ---
+                const { error: insertError } = await _supabase
+                    .from('transactions')
+                    .insert([{ description, amount, type, category }]);
+                error = insertError;
+            }
             
             if (error) {
-                console.error('Error adding transaction:', error);
-                alert('Failed to add transaction.');
+                console.error('Error saving transaction:', error);
+                alert('Failed to save transaction.');
             } else {
-                transactionForm.reset();
-                descriptionInput.focus();
+                resetFormState();
                 await fetchTransactions();
             }
             hideLoader();
@@ -251,6 +270,51 @@
                 await fetchTransactions();
             }
             hideLoader();
+        };
+        
+        // NEW: Function to enter edit mode
+        const startEditTransaction = (id) => {
+            const transactionToEdit = transactions.find(t => t.id === id);
+            if (!transactionToEdit) return;
+
+            editingTransactionId = id;
+            
+            descriptionInput.value = transactionToEdit.description;
+            amountInput.value = transactionToEdit.amount;
+            typeSelect.value = transactionToEdit.type;
+            categorySelect.value = transactionToEdit.category;
+
+            formTitle.textContent = 'Edit Transaction';
+            setSubmitButtonState('update');
+            cancelEditBtn.classList.remove('hidden');
+
+            transactionForm.scrollIntoView({ behavior: 'smooth' });
+            descriptionInput.focus();
+        };
+        
+        // NEW: Function to reset the form and exit edit mode
+        const resetFormState = () => {
+            editingTransactionId = null;
+            transactionForm.reset();
+            
+            formTitle.textContent = 'Add New Transaction';
+            setSubmitButtonState('add');
+            cancelEditBtn.classList.add('hidden');
+        };
+
+        // NEW: Helper to change the submit button's content
+        const setSubmitButtonState = (state) => {
+            if (state === 'update') {
+                submitBtn.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor"><path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" /><path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" /></svg>
+                    Update Transaction
+                `;
+            } else { // 'add' state
+                submitBtn.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor"><path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z" /></svg>
+                    Add Transaction
+                `;
+            }
         };
 
         // === UI RENDERING ===
@@ -303,15 +367,23 @@
                             </div>
                         </div>
                     </div>
-                    <div class="flex items-center gap-4">
-                        <p class="font-semibold ${amountColor} text-lg">${sign}${formatCurrency(transaction.amount)}</p>
-                        <button class="delete-btn text-slate-500 hover:text-red-400">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-1.157.24-2.14.7-2.986 1.334A.75.75 0 002.25 6.25v1.5a.75.75 0 00.75.75h14a.75.75 0 00.75-.75v-1.5a.75.75 0 00-.764-.722A13.844 13.844 0 0014 4.193v-.443A2.75 2.75 0 0011.25 1h-2.5zM3.5 9.75a.75.75 0 01.75-.75h11.5a.75.75 0 010 1.5H4.25a.75.75 0 01-.75-.75zM5.5 12.5a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5H6.25a.75.75 0 01-.75-.75zM7.5 15.25a.75.75 0 01.75-.75h3.5a.75.75 0 010 1.5H8.25a.75.75 0 01-.75-.75z" clip-rule="evenodd" /></svg>
-                        </button>
+                    <div class="flex items-center gap-2">
+                        <p class="font-semibold ${amountColor} text-lg w-32 text-right">${sign}${formatCurrency(transaction.amount)}</p>
+                        <div class="flex items-center gap-1">
+                             <button class="edit-btn action-btn p-2 rounded-md text-slate-500 hover:text-sky-400 hover:bg-slate-700">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" /><path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" /></svg>
+                            </button>
+                            <button class="delete-btn action-btn p-2 rounded-md text-slate-500 hover:text-red-400 hover:bg-slate-700">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-1.157.24-2.14.7-2.986 1.334A.75.75 0 002.25 6.25v1.5a.75.75 0 00.75.75h14a.75.75 0 00.75-.75v-1.5a.75.75 0 00-.764-.722A13.844 13.844 0 0014 4.193v-.443A2.75 2.75 0 0011.25 1h-2.5zM3.5 9.75a.75.75 0 01.75-.75h11.5a.75.75 0 010 1.5H4.25a.75.75 0 01-.75-.75zM5.5 12.5a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5H6.25a.75.75 0 01-.75-.75zM7.5 15.25a.75.75 0 01.75-.75h3.5a.75.75 0 010 1.5H8.25a.75.75 0 01-.75-.75z" clip-rule="evenodd" /></svg>
+                            </button>
+                        </div>
                     </div>
                 `;
                 
+                // Add event listeners for new buttons
+                item.querySelector('.edit-btn').addEventListener('click', () => startEditTransaction(transaction.id));
                 item.querySelector('.delete-btn').addEventListener('click', () => deleteTransaction(transaction.id));
+
                 transactionListContainer.appendChild(item);
             });
         };
@@ -323,9 +395,11 @@
 
         // === INITIALIZATION and EVENT LISTENERS ===
         
-        transactionForm.addEventListener('submit', addTransaction);
+        transactionForm.addEventListener('submit', handleFormSubmit);
+        cancelEditBtn.addEventListener('click', resetFormState);
         
         document.addEventListener('DOMContentLoaded', () => {
+            resetFormState(); // Set initial button state to "Add"
             fetchTransactions();
         });
 
